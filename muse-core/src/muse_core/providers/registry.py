@@ -35,6 +35,7 @@ def create_default_provider_registry(settings: Settings) -> ProviderRegistry:
     registry.register(
         GeminiAdapter(
             api_key=settings.gemini_api_key,
+            api_keys=settings.gemini_api_keys_list(),
             default_model=settings.gemini_model,
         )
     )

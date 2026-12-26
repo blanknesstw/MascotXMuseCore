@@ -74,18 +74,27 @@ class GeminiAdapter(ModelAdapter):
     def __init__(
         self,
         *,
-        api_key: str,
+        api_key: str = "",
+        api_keys: list[str] | None = None,
         default_model: str = "gemini-3.5-flash-lite",
         api_base: str = GEMINI_API_BASE,
         timeout: float = 120.0,
     ) -> None:
-        self._api_key = api_key.strip()
+        merged: list[str] = []
+        seen: set[str] = set()
+        for raw in [*(api_keys or []), *api_key.split(",")]:
+            k = raw.strip()
+            if k and k not in seen:
+                seen.add(k)
+                merged.append(k)
+        self._api_keys = merged
+        self._key_index = 0
         self.default_model = default_model
         self._api_base = api_base.rstrip("/")
         self._timeout = timeout
 
     def is_configured(self) -> bool:
-        return bool(self._api_key)
+        return bool(self._api_keys)
 
     def _build_payload(
         self,
@@ -180,24 +189,32 @@ class GeminiAdapter(ModelAdapter):
 
         selected_model = model or self.default_model
         url = f"{self._api_base}/models/{selected_model}:streamGenerateContent?alt=sse"
-        headers = {
-            "x-goog-api-key": self._api_key,
-            "Content-Type": "application/json",
-        }
         payload = self._build_payload(messages, tools, temperature)
 
         last_usage: UsageInfo | None = None
         finish_reason: str | None = None
+        total_keys = len(self._api_keys)
 
         try:
             async with httpx.AsyncClient(timeout=self._timeout) as client:
-                async with client.stream("POST", url, headers=headers, json=payload) as resp:
-                    if resp.status_code >= 400:
-                        body = await resp.aread()
-                        detail = body.decode("utf-8", errors="replace")[:500]
-                        raise ProviderError(
-                            f"Gemini API returned HTTP {resp.status_code}: {detail}"
-                        )
+                for attempt in range(total_keys):
+                    idx = (self._key_index + attempt) % total_keys
+                    headers = {
+                        "x-goog-api-key": self._api_keys[idx],
+                        "Content-Type": "application/json",
+                    }
+                    async with client.stream("POST", url, headers=headers, json=payload) as resp:
+                        if resp.status_code in (429, 403) and attempt + 1 < total_keys:
+                            await resp.aread()
+                            self._key_index = (idx + 1) % total_keys
+                            continue
+                        if resp.status_code >= 400:
+                            body = await resp.aread()
+                            detail = body.decode("utf-8", errors="replace")[:500]
+                            raise ProviderError(
+                                f"Gemini API returned HTTP {resp.status_code}: {detail}"
+                            )
+                        self._key_index = idx
 
                     async for line in resp.aiter_lines():
                         if not line or not line.startswith("data:"):

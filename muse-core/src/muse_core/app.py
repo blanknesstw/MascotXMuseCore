@@ -140,9 +140,13 @@ def create_app(
             raise HTTPException(status_code=404, detail="Conversation not found")
         return {"deleted": True, "conversation_id": conversation_id}
 
+    ask_key_index = 0
+
     @app.post("/ask", dependencies=[Depends(require_auth)])
     async def ask_gemini(req: AskRequest) -> dict:
-        if not cfg.gemini_api_key:
+        nonlocal ask_key_index
+        keys = cfg.gemini_api_keys_list()
+        if not keys:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Muse Core 的 .env 尚未設定 GEMINI_API_KEY",
@@ -165,18 +169,29 @@ def create_app(
             })
 
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        resp = None
         try:
             async with httpx.AsyncClient(timeout=60.0) as client:
-                resp = await client.post(
-                    url,
-                    params={"key": cfg.gemini_api_key},
-                    json={"contents": [{"parts": parts}]},
-                )
+                for attempt in range(len(keys)):
+                    idx = (ask_key_index + attempt) % len(keys)
+                    resp = await client.post(
+                        url,
+                        params={"key": keys[idx]},
+                        json={"contents": [{"parts": parts}]},
+                    )
+                    if resp.status_code in (429, 403) and attempt + 1 < len(keys):
+                        logger.warning("Gemini API key #%d hit HTTP %d, rotating to next key", idx + 1, resp.status_code)
+                        ask_key_index = (idx + 1) % len(keys)
+                        continue
+                    ask_key_index = idx
+                    break
         except httpx.RequestError as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=f"無法連線至 Gemini API：{exc}",
             ) from exc
+
+        assert resp is not None
 
         if resp.status_code >= 400:
             err_msg = ""
