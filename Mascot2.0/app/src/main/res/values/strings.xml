@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_desc">僅用於在您點擊「看畫面」或「選文字」時擷取目前螢幕畫面，不讀取畫面節點、不監聽輸入、不進行自動操作。</string>
+</resources>

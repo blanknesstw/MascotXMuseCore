@@ -97,7 +97,13 @@ class MascotService : Service() {
     private lateinit var wm: WindowManager
     private lateinit var params: WindowManager.LayoutParams
     private lateinit var image: ImageView
+    private lateinit var bubbleCard: LinearLayout
+    private lateinit var bubbleScroll: MaxHeightScrollView
     private lateinit var bubble: TextView
+    private lateinit var bubbleActionRow: LinearLayout
+    private lateinit var menuBar: LinearLayout
+    private var lastAiBubbleText: String = ""
+    private val hideMenuRunnable = Runnable { hideMenu() }
     private var idleDrawable: Drawable? = null
     private var root: LinearLayout? = null
     private var windowAttached = false
@@ -310,23 +316,98 @@ class MascotService : Service() {
             gravity = Gravity.CENTER
             maxLines = 2
             setTextColor(Color.parseColor("#4A3B47"))
-            setPadding(dp(10), dp(4), dp(10), dp(4))
+        }
+
+        bubbleScroll = MaxHeightScrollView(this, dp(180)).apply {
+            addView(bubble)
+        }
+
+        bubbleActionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            visibility = View.GONE
+            setPadding(0, dp(4), 0, 0)
+            val copyBtn = TextView(this@MascotService).apply {
+                text = "複製"
+                textSize = 11f
+                setTextColor(Color.parseColor("#C2185B"))
+                setPadding(dp(8), dp(2), dp(8), dp(2))
+                setOnClickListener {
+                    if (lastAiBubbleText.isNotEmpty()) {
+                        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("桌娘 AI 回覆", lastAiBubbleText))
+                        Toast.makeText(this@MascotService, "已複製", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            val closeBtn = TextView(this@MascotService).apply {
+                text = "關閉"
+                textSize = 11f
+                setTextColor(Color.parseColor("#757575"))
+                setPadding(dp(8), dp(2), dp(4), dp(2))
+                setOnClickListener { hideBubble(updateLayout = true) }
+            }
+            addView(copyBtn)
+            addView(closeBtn)
+        }
+
+        bubbleCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(6), dp(10), dp(6))
             elevation = dp(2).toFloat()
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#FFFDFE"))
                 cornerRadius = dp(16).toFloat()
                 setStroke(dp(1), Color.parseColor("#F48FB1"))
             }
+            addView(bubbleScroll)
+            addView(bubbleActionRow)
             visibility = View.GONE   // 平常 GONE，縮小懸浮視窗面積且不擋住上方觸控
+        }
+
+        menuBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FFFDFE"))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.parseColor("#F48FB1"))
+            }
+            elevation = dp(3).toFloat()
+
+            val lookBtn = TextView(this@MascotService).apply {
+                text = "看畫面"
+                textSize = 12f
+                setTextColor(Color.parseColor("#C2185B"))
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                setOnClickListener { triggerScreenAction(ScreenCropActivity.MODE_ASK) }
+            }
+            val ocrBtn = TextView(this@MascotService).apply {
+                text = "選文字"
+                textSize = 12f
+                setTextColor(Color.parseColor("#4A3B47"))
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                setOnClickListener { triggerScreenAction(ScreenCropActivity.MODE_OCR) }
+            }
+            addView(lookBtn)
+            addView(ocrBtn)
         }
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            addView(bubble, LinearLayout.LayoutParams(dp(156), dp(40)).apply {
+            addView(bubbleCard, LinearLayout.LayoutParams(dp(156), dp(40)).apply {
                 bottomMargin = dp(6)
             })
             addView(image, LinearLayout.LayoutParams(size, size))
+            addView(menuBar, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(4)
+            })
         }
         root = container
 
@@ -489,7 +570,10 @@ class MascotService : Service() {
                     when {
                         dragging -> onDragEnd()
                         longPressed -> Unit
-                        else -> playReaction(MascotAction.CLICK, CLICK_LINES.random(), bounce = true)
+                        else -> {
+                            playReaction(MascotAction.CLICK, CLICK_LINES.random(), bounce = true)
+                            if (menuBar.visibility == View.VISIBLE) hideMenu() else showMenu()
+                        }
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
@@ -502,6 +586,7 @@ class MascotService : Service() {
     }
 
     private fun onDragStart() {
+        hideMenu()
         handler.removeCallbacks(resetRunnable)
         val dragToken = ++reactionToken
         image.animate().cancel()
@@ -597,57 +682,127 @@ class MascotService : Service() {
         }
     }
 
+    private fun showMenu() {
+        handler.removeCallbacks(hideMenuRunnable)
+        menuBar.visibility = View.VISIBLE
+        clampPositionToScreen()
+        root?.let { if (windowAttached) runCatching { wm.updateViewLayout(it, params) } }
+        handler.postDelayed(hideMenuRunnable, 6_000L)
+    }
+
+    private fun hideMenu() {
+        handler.removeCallbacks(hideMenuRunnable)
+        if (::menuBar.isInitialized && menuBar.visibility == View.VISIBLE) {
+            menuBar.visibility = View.GONE
+            root?.let { if (windowAttached) runCatching { wm.updateViewLayout(it, params) } }
+        }
+    }
+
+    private fun triggerScreenAction(mode: String) {
+        hideMenu()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            Toast.makeText(this, "無障礙截圖功能需要 Android 11（API 30）以上版本。", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!ScreenCaptureAccessibilityService.isEnabled()) {
+            startActivity(
+                Intent(this, AccessibilityGuideActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            return
+        }
+
+        // 截圖前先隱藏桌娘與泡泡，截完再顯示
+        hideBubble(updateLayout = false)
+        root?.visibility = View.INVISIBLE
+        root?.let { if (windowAttached) runCatching { wm.updateViewLayout(it, params) } }
+
+        handler.postDelayed({
+            val svc = ScreenCaptureAccessibilityService.instance
+            if (svc == null) {
+                root?.visibility = View.VISIBLE
+                root?.let { if (windowAttached) runCatching { wm.updateViewLayout(it, params) } }
+                startActivity(
+                    Intent(this, AccessibilityGuideActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                return@postDelayed
+            }
+            svc.captureScreen { bitmap, error ->
+                handler.post {
+                    root?.visibility = View.VISIBLE
+                    root?.let { if (windowAttached) runCatching { wm.updateViewLayout(it, params) } }
+                    if (bitmap == null) {
+                        Toast.makeText(this, error ?: "截圖失敗，請再試一次。", Toast.LENGTH_LONG).show()
+                    } else {
+                        ScreenCaptureHolder.setPending(bitmap)
+                        startActivity(
+                            Intent(this, ScreenCropActivity::class.java)
+                                .putExtra(ScreenCropActivity.EXTRA_MODE, mode)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                }
+            }
+        }, 180L)
+    }
+
     private fun showAiBubble(text: String) {
         handler.removeCallbacks(resetRunnable)
         reactionToken++
+        lastAiBubbleText = text
         bubble.apply {
             this.text = text
-            maxLines = 10
+            maxLines = Integer.MAX_VALUE
             gravity = Gravity.START
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            layoutParams = LinearLayout.LayoutParams(dp(240), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(6)
-            }
-            setOnClickListener {
-                hideBubble(updateLayout = true)
-            }
         }
-        if (bubble.visibility != View.VISIBLE) {
+        bubbleScroll.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        bubbleActionRow.visibility = View.VISIBLE
+        bubbleCard.layoutParams = LinearLayout.LayoutParams(dp(250), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(6)
+        }
+        if (bubbleCard.visibility != View.VISIBLE) {
             val shift = bubbleSlotPx()
             val targetY = (params.y - shift).coerceAtLeast(0)
             bubbleShiftY = params.y - targetY
             params.y = targetY
-            bubble.visibility = View.VISIBLE
+            bubbleCard.visibility = View.VISIBLE
         }
         clampPositionToScreen()
         root?.let { if (windowAttached) runCatching { wm.updateViewLayout(it, params) } }
-        handler.postDelayed(resetRunnable, 15_000L)
     }
 
     private fun showBubble(text: String) {
+        lastAiBubbleText = ""
         bubble.apply {
             this.text = text
             maxLines = 2
             gravity = Gravity.CENTER
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-            layoutParams = LinearLayout.LayoutParams(dp(156), dp(40)).apply {
-                bottomMargin = dp(6)
-            }
-            setOnClickListener(null)
         }
-        if (bubble.visibility != View.VISIBLE) {
+        bubbleScroll.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        bubbleActionRow.visibility = View.GONE
+        bubbleCard.layoutParams = LinearLayout.LayoutParams(dp(156), dp(40)).apply {
+            bottomMargin = dp(6)
+        }
+        if (bubbleCard.visibility != View.VISIBLE) {
             val shift = bubbleSlotPx()
             val targetY = (params.y - shift).coerceAtLeast(0)
             bubbleShiftY = params.y - targetY
             params.y = targetY
-            bubble.visibility = View.VISIBLE
+            bubbleCard.visibility = View.VISIBLE
             root?.let { if (windowAttached) runCatching { wm.updateViewLayout(it, params) } }
         }
     }
 
     private fun hideBubble(updateLayout: Boolean) {
-        if (bubble.visibility == View.VISIBLE) {
-            bubble.visibility = View.GONE
+        if (bubbleCard.visibility == View.VISIBLE) {
+            bubbleCard.visibility = View.GONE
             params.y += bubbleShiftY
             bubbleShiftY = 0
             clampPositionToScreen()
@@ -705,6 +860,16 @@ class MascotService : Service() {
         handler.removeCallbacks(randomRunnable)
         if (!hidden && screenOn && actionHasCustom[MascotAction.RANDOM] == true) {
             handler.postDelayed(randomRunnable, Random.nextLong(RANDOM_MIN_MS, RANDOM_MAX_MS))
+        }
+    }
+
+    private class MaxHeightScrollView(
+        context: Context,
+        private val maxHeightPx: Int
+    ) : android.widget.ScrollView(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val capped = MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST)
+            super.onMeasure(widthMeasureSpec, capped)
         }
     }
 }

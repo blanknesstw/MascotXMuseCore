@@ -49,6 +49,28 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ScreenCropActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".AccessibilityGuideActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <service
+            android:name=".ScreenCaptureAccessibilityService"
+            android:exported="false"
+            android:label="桌娘截圖服務"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
         <service
             android:name=".MascotService"
             android:exported="false"

@@ -28,6 +28,10 @@ import java.util.concurrent.Executors
 /** 接收系統分享（文字或圖片）並呼叫 Gemini API 進行摘要、翻譯或自訂提問。 */
 class ShareAskActivity : Activity() {
 
+    companion object {
+        const val EXTRA_FROM_SCREEN = "from_screen"
+    }
+
     private var sharedText: String? = null
     private var sharedBitmap: Bitmap? = null
     private var lastAnswer: String = ""
@@ -263,18 +267,36 @@ class ShareAskActivity : Activity() {
     }
 
     private fun handleShareIntent(intent: Intent?) {
-        if (intent == null || intent.action != Intent.ACTION_SEND) {
-            showErrorStatus("未收到有效的分享內容。")
+        if (intent == null) {
+            showErrorStatus("未收到有效的內容。")
             return
         }
 
-        val type = intent.type.orEmpty()
         sharedText = null
         sharedBitmap = null
         textPreview.visibility = View.GONE
         imagePreview.visibility = View.GONE
         answerCard.visibility = View.GONE
         statusText.visibility = View.GONE
+
+        if (intent.getBooleanExtra(EXTRA_FROM_SCREEN, false)) {
+            val bmp = ScreenCaptureHolder.consumePending()
+            if (bmp == null) {
+                showErrorStatus("找不到截圖內容，請重新截圖。")
+            } else {
+                sharedBitmap = bmp
+                imagePreview.setImageBitmap(bmp)
+                imagePreview.visibility = View.VISIBLE
+            }
+            return
+        }
+
+        if (intent.action != Intent.ACTION_SEND) {
+            showErrorStatus("未收到有效的分享內容。")
+            return
+        }
+
+        val type = intent.type.orEmpty()
 
         when {
             type.startsWith("text/") -> {
