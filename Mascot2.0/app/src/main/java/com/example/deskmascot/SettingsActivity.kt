@@ -103,13 +103,85 @@ class SettingsActivity : Activity() {
             setTextColor(UiStyle.TEXT_SECONDARY)
         }, lp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, top = dp(10)))
 
-        content.addView(buildSizeCard(),
+        content.addView(buildAiConfigCard(),
             lp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, top = dp(16)))
+
+        content.addView(buildSizeCard(),
+            lp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, top = dp(12)))
 
         for (action in MascotAction.values()) {
             content.addView(buildActionCard(action),
                 lp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, top = dp(12)))
         }
+    }
+
+    // ---------- AI 模型設定 ----------
+
+    private fun buildAiConfigCard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = UiStyle.roundedBg(this@SettingsActivity, UiStyle.CARD_BG, UiStyle.BORDER, radiusDp = 18)
+        }
+
+        val connOk = MuseConfig.isConfigured(this)
+        val statusBadge = UiStyle.pillBadge(
+            this,
+            if (connOk) "已設定 Muse Core" else "未設定連線",
+            if (connOk) UiStyle.PRIMARY_SOFT else UiStyle.NEUTRAL_BG,
+            if (connOk) Color.parseColor("#C2185B") else UiStyle.TEXT_SECONDARY
+        )
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(this@SettingsActivity).apply {
+                text = "AI 模型設定"
+                textSize = 16f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(UiStyle.TEXT_PRIMARY)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(statusBadge)
+        }
+        card.addView(header)
+
+        card.addView(TextView(this).apply {
+            text = "Gemini API 金鑰由電腦端 Muse Core 的 .env 統一管理，手機端不儲存金鑰。"
+            textSize = 12f
+            setTextColor(UiStyle.TEXT_SECONDARY)
+        }, lp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, top = dp(6)))
+
+        card.addView(TextView(this).apply {
+            text = "「看內容問 AI」預設模型"
+            textSize = 12f
+            setTextColor(UiStyle.TEXT_SECONDARY)
+        }, lp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, top = dp(10)))
+
+        val models = AiConfig.AVAILABLE_MODELS
+        val labels = AiConfig.MODEL_LABELS
+        val modelSpinner = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(
+                this@SettingsActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                labels
+            )
+            val savedModel = AiConfig.selectedModel(this@SettingsActivity)
+            val idx = models.indexOf(savedModel).takeIf { it >= 0 } ?: 0
+            setSelection(idx)
+        }
+        card.addView(modelSpinner, lp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, top = dp(4)))
+
+        val saveBtn = UiStyle.rippleButton(this, "儲存模型設定", primary = true) {
+            val selectedModel = models[modelSpinner.selectedItemPosition]
+            AiConfig.saveModel(this, selectedModel)
+            Toast.makeText(this, "已儲存：${AiConfig.selectedModelLabel(this)}", Toast.LENGTH_SHORT).show()
+        }.apply {
+            minHeight = dp(38)
+            textSize = 13f
+        }
+        card.addView(saveBtn, lp(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT, top = dp(10)))
+
+        return card
     }
 
     // ---------- 大小 ----------

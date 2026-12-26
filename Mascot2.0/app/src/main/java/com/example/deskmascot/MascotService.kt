@@ -50,6 +50,8 @@ class MascotService : Service() {
         const val ACTION_STOP = "com.example.deskmascot.STOP"
         const val ACTION_RELOAD = "com.example.deskmascot.RELOAD"
         const val ACTION_TOGGLE_HIDE = "com.example.deskmascot.TOGGLE_HIDE"
+        const val ACTION_SHOW_BUBBLE = "com.example.deskmascot.SHOW_BUBBLE"
+        const val EXTRA_BUBBLE_TEXT = "bubble_text"
 
         /** 設定畫面與首頁用來判斷桌娘狀態 */
         @Volatile
@@ -206,6 +208,12 @@ class MascotService : Service() {
             ACTION_STOP -> stopSelf()
             ACTION_RELOAD -> if (::image.isInitialized) reload()
             ACTION_TOGGLE_HIDE -> if (root != null) toggleHide()
+            ACTION_SHOW_BUBBLE -> {
+                val text = intent.getStringExtra(EXTRA_BUBBLE_TEXT)?.trim()
+                if (!text.isNullOrEmpty() && !hidden && ::bubble.isInitialized) {
+                    showAiBubble(text)
+                }
+            }
         }
         return START_NOT_STICKY
     }
@@ -589,8 +597,44 @@ class MascotService : Service() {
         }
     }
 
+    private fun showAiBubble(text: String) {
+        handler.removeCallbacks(resetRunnable)
+        reactionToken++
+        bubble.apply {
+            this.text = text
+            maxLines = 10
+            gravity = Gravity.START
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            layoutParams = LinearLayout.LayoutParams(dp(240), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6)
+            }
+            setOnClickListener {
+                hideBubble(updateLayout = true)
+            }
+        }
+        if (bubble.visibility != View.VISIBLE) {
+            val shift = bubbleSlotPx()
+            val targetY = (params.y - shift).coerceAtLeast(0)
+            bubbleShiftY = params.y - targetY
+            params.y = targetY
+            bubble.visibility = View.VISIBLE
+        }
+        clampPositionToScreen()
+        root?.let { if (windowAttached) runCatching { wm.updateViewLayout(it, params) } }
+        handler.postDelayed(resetRunnable, 15_000L)
+    }
+
     private fun showBubble(text: String) {
-        bubble.text = text
+        bubble.apply {
+            this.text = text
+            maxLines = 2
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            layoutParams = LinearLayout.LayoutParams(dp(156), dp(40)).apply {
+                bottomMargin = dp(6)
+            }
+            setOnClickListener(null)
+        }
         if (bubble.visibility != View.VISIBLE) {
             val shift = bubbleSlotPx()
             val targetY = (params.y - shift).coerceAtLeast(0)

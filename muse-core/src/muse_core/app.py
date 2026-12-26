@@ -6,8 +6,9 @@ import hmac
 import logging
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect, status
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from muse_core.config import Settings, get_settings
 from muse_core.core.session import MuseSession
@@ -45,6 +46,13 @@ def _extract_bearer(authorization: str | None) -> str | None:
     if len(parts) == 2 and parts[0].lower() == "bearer":
         return parts[1].strip()
     return None
+
+
+class AskRequest(BaseModel):
+    prompt: str
+    image_base64: str | None = None
+    image_mime_type: str | None = None
+    model: str | None = None
 
 
 def create_app(
@@ -131,6 +139,72 @@ def create_app(
         if not deleted:
             raise HTTPException(status_code=404, detail="Conversation not found")
         return {"deleted": True, "conversation_id": conversation_id}
+
+    @app.post("/ask", dependencies=[Depends(require_auth)])
+    async def ask_gemini(req: AskRequest) -> dict:
+        if not cfg.gemini_api_key:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Muse Core 的 .env 尚未設定 GEMINI_API_KEY",
+            )
+        prompt = req.prompt.strip()
+        if not prompt:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="提問內容不可為空",
+            )
+
+        model = (req.model or "").strip() or cfg.gemini_model
+        parts: list[dict] = [{"text": prompt}]
+        if req.image_base64:
+            parts.append({
+                "inlineData": {
+                    "mimeType": req.image_mime_type or "image/jpeg",
+                    "data": req.image_base64,
+                }
+            })
+
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                resp = await client.post(
+                    url,
+                    params={"key": cfg.gemini_api_key},
+                    json={"contents": [{"parts": parts}]},
+                )
+        except httpx.RequestError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"無法連線至 Gemini API：{exc}",
+            ) from exc
+
+        if resp.status_code >= 400:
+            err_msg = ""
+            try:
+                err_msg = resp.json().get("error", {}).get("message", "")
+            except Exception:
+                err_msg = resp.text[:300]
+            raise HTTPException(
+                status_code=resp.status_code,
+                detail=err_msg or f"Gemini API 錯誤（HTTP {resp.status_code}）",
+            )
+
+        data = resp.json()
+        candidates = data.get("candidates") or []
+        texts: list[str] = []
+        if candidates:
+            content_parts = (candidates[0].get("content") or {}).get("parts") or []
+            for p in content_parts:
+                t = p.get("text")
+                if t:
+                    texts.append(t)
+        answer = "\n".join(texts).strip()
+        if not answer:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="AI 沒有回傳內容，請稍後再試",
+            )
+        return {"text": answer, "model": model}
 
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket) -> None:
